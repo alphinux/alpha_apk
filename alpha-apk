@@ -1,0 +1,625 @@
+#!/data/data/com.termux/files/usr/bin/bash
+
+set -e
+
+# ============================================================
+#                    ALPHA APK v2.4
+#          URL -> Android WebView APK
+#              Termux / No Root
+# ============================================================
+
+TOOL_DIR="$(cd "$(dirname "$0")" && pwd)"
+
+WORK="$TOOL_DIR/.work"
+OUTPUT="$TOOL_DIR/output"
+
+ANDROID_JAR="$PREFIX/share/java/android.jar"
+FRAMEWORK_RES="/system/framework/framework-res.apk"
+
+KEYSTORE="$TOOL_DIR/alpha.keystore"
+SIGN_KEY="$TOOL_DIR/alpha-private.key"
+SIGN_CERT="$TOOL_DIR/alpha-certificate.crt"
+
+# ------------------------------------------------------------
+# Error handler
+# ------------------------------------------------------------
+
+die() {
+    echo
+    echo "[!] ERROR: $1"
+    exit 1
+}
+
+# ------------------------------------------------------------
+# Command checker
+# ------------------------------------------------------------
+
+check_command() {
+    command -v "$1" >/dev/null 2>&1 || die "$1 is not installed."
+}
+
+# ------------------------------------------------------------
+# Requirements
+# ------------------------------------------------------------
+
+check_command ecj
+check_command dx
+check_command aapt
+check_command apksigner
+check_command openssl
+check_command zip
+check_command magick
+
+[ -f "$ANDROID_JAR" ] || \
+    die "android.jar not found: $ANDROID_JAR"
+
+[ -f "$FRAMEWORK_RES" ] || \
+    die "framework-res.apk not found: $FRAMEWORK_RES"
+
+mkdir -p "$WORK"
+mkdir -p "$OUTPUT"
+
+# ------------------------------------------------------------
+# Banner
+# ------------------------------------------------------------
+
+clear
+
+echo "╔══════════════════════════════════════╗"
+echo "║            ~ ALPHA APK ~             ║"
+echo "║        | URL → Android APK |         ║"
+echo "║                v2.4                  ║"
+echo "╚══════════════════════════════════════╝"
+echo
+
+# ------------------------------------------------------------
+# User input
+# ------------------------------------------------------------
+
+read -rp "App name: " APP_NAME
+
+[ -n "$APP_NAME" ] || \
+    die "App name cannot be empty."
+
+read -rp "URL: " URL
+
+[ -n "$URL" ] || \
+    die "URL cannot be empty."
+
+case "$URL" in
+    http://*|https://*)
+        ;;
+    *)
+        die "URL must start with http:// or https://"
+        ;;
+esac
+
+read -rp "Logo image path: " LOGO
+
+[ -f "$LOGO" ] || \
+    die "Logo file does not exist: $LOGO"
+
+case "$LOGO" in
+    *.png|*.PNG)
+        LOGO_EXT="png"
+        ;;
+    *.jpg|*.JPG|*.jpeg|*.JPEG)
+        LOGO_EXT="jpg"
+        ;;
+    *.webp|*.WEBP)
+        LOGO_EXT="webp"
+        ;;
+    *)
+        die "Logo must be PNG, JPG/JPEG, or WebP."
+        ;;
+esac
+
+echo
+echo "[*] App  : $APP_NAME"
+echo "[*] URL  : $URL"
+echo "[*] Logo : $LOGO"
+echo
+
+# ------------------------------------------------------------
+# Generate safe Android project name
+# ------------------------------------------------------------
+
+SAFE_NAME="$(printf '%s' "$APP_NAME" \
+    | tr '[:upper:]' '[:lower:]' \
+    | sed 's/[^a-z0-9]/_/g' \
+    | sed 's/_\{2,\}/_/g' \
+    | sed 's/^_//;s/_$//')"
+
+[ -n "$SAFE_NAME" ] || SAFE_NAME="alpha_app"
+
+# ------------------------------------------------------------
+# IMPORTANT:
+# Java has reserved keywords.
+#
+# Examples:
+# new, class, int, public, private, static, void, etc.
+#
+# Prefixing the generated name prevents:
+#
+# package com.alphaapk.new;
+#
+# becoming invalid Java.
+# ------------------------------------------------------------
+
+JAVA_NAME="app_$SAFE_NAME"
+
+# Make absolutely sure it begins with a valid identifier.
+case "$JAVA_NAME" in
+    [0-9]*)
+        JAVA_NAME="app_$JAVA_NAME"
+        ;;
+esac
+
+PACKAGE="com.alphaapk.$JAVA_NAME"
+
+PROJECT="$WORK/$JAVA_NAME"
+
+echo "[*] Java project : $JAVA_NAME"
+echo "[*] Package      : $PACKAGE"
+echo
+
+# ------------------------------------------------------------
+# Clean old build
+# ------------------------------------------------------------
+
+rm -rf "$PROJECT"
+
+mkdir -p \
+    "$PROJECT/src/com/alphaapk/$JAVA_NAME" \
+    "$PROJECT/res/layout" \
+    "$PROJECT/res/values" \
+    "$PROJECT/res/drawable" \
+    "$PROJECT/build/classes"
+
+echo "[*] Preparing project..."
+
+# ------------------------------------------------------------
+# XML escape application name
+# ------------------------------------------------------------
+
+XML_NAME="$(printf '%s' "$APP_NAME" \
+    | sed \
+        -e 's/&/\&amp;/g' \
+        -e 's/</\&lt;/g' \
+        -e 's/>/\&gt;/g' \
+        -e 's/"/\&quot;/g' \
+        -e "s/'/\&apos;/g")"
+
+# ------------------------------------------------------------
+# AndroidManifest.xml
+# ------------------------------------------------------------
+
+cat > "$PROJECT/AndroidManifest.xml" <<MANIFEST
+<?xml version="1.0" encoding="utf-8"?>
+
+<manifest
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    package="$PACKAGE">
+
+    <uses-sdk
+        android:minSdkVersion="24"
+        android:targetSdkVersion="36"/>
+
+    <uses-permission
+        android:name="android.permission.INTERNET"/>
+
+    <application
+        android:label="@string/app_name"
+        android:icon="@mipmap/ic_launcher"
+        android:usesCleartextTraffic="true"
+        android:hardwareAccelerated="true">
+
+        <activity
+            android:name=".MainActivity"
+            android:screenOrientation="portrait"
+            android:exported="true">
+
+            <intent-filter>
+
+                <action
+                    android:name="android.intent.action.MAIN"/>
+
+                <category
+                    android:name="android.intent.category.LAUNCHER"/>
+
+            </intent-filter>
+
+        </activity>
+
+    </application>
+
+</manifest>
+MANIFEST
+
+# ------------------------------------------------------------
+# strings.xml
+# ------------------------------------------------------------
+
+cat > "$PROJECT/res/values/strings.xml" <<STRINGS
+<?xml version="1.0" encoding="utf-8"?>
+
+<resources>
+
+    <string name="app_name">$XML_NAME</string>
+
+</resources>
+STRINGS
+
+# ------------------------------------------------------------
+# WebView layout
+# ------------------------------------------------------------
+
+cat > "$PROJECT/res/layout/activity_main.xml" <<LAYOUT
+<?xml version="1.0" encoding="utf-8"?>
+
+<WebView
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/webview"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"/>
+LAYOUT
+
+# ------------------------------------------------------------
+# Prepare adaptive launcher icon
+# ------------------------------------------------------------
+
+echo "[*] Preparing application icon..."
+
+mkdir -p "$PROJECT/res/drawable"
+mkdir -p "$PROJECT/res/mipmap-anydpi-v26"
+mkdir -p "$PROJECT/res/values"
+
+# Put the supplied logo into a padded adaptive foreground.
+# 300x300 gives a larger logo without filling the entire
+# adaptive-icon safe area.
+magick "$LOGO" \
+    -resize "300x300" \
+    -gravity center \
+    -background none \
+    -extent 432x432 \
+    "$PROJECT/res/drawable/icon_foreground.png"
+
+cat > "$PROJECT/res/values/colors.xml" <<'EOF'
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="icon_background">#FFFFFF</color>
+</resources>
+EOF
+
+cat > "$PROJECT/res/mipmap-anydpi-v26/ic_launcher.xml" <<'EOF'
+<?xml version="1.0" encoding="utf-8"?>
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@color/icon_background"/>
+    <foreground android:drawable="@drawable/icon_foreground"/>
+</adaptive-icon>
+EOF
+
+echo "[✓] Adaptive application icon created."
+# ------------------------------------------------------------
+# MainActivity.java
+# ------------------------------------------------------------
+
+echo "[*] Creating MainActivity.java..."
+
+cat > "$PROJECT/src/com/alphaapk/$JAVA_NAME/MainActivity.java" <<JAVA
+package com.alphaapk.$JAVA_NAME;
+
+import android.app.Activity;
+import android.os.Bundle;
+import android.view.Window;
+import android.view.WindowManager;
+import android.view.Gravity;
+import android.graphics.Color;
+import android.widget.FrameLayout;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.webkit.WebResourceRequest;
+import android.content.pm.ActivityInfo;
+
+public class MainActivity extends Activity {
+
+    private WebView webView;
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+
+        requestWindowFeature(Window.FEATURE_NO_TITLE);
+
+        super.onCreate(savedInstanceState);
+
+        setRequestedOrientation(
+                ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        );
+
+        /*
+         * Fullscreen.
+         * Removes the Android status bar.
+         */
+        getWindow().setFlags(
+                WindowManager.LayoutParams.FLAG_FULLSCREEN,
+                WindowManager.LayoutParams.FLAG_FULLSCREEN
+        );
+
+        /*
+         * White navigation-bar area.
+         */
+        getWindow().setNavigationBarColor(Color.WHITE);
+
+        /*
+         * Root background is white.
+         */
+        FrameLayout root = new FrameLayout(this);
+        root.setBackgroundColor(Color.WHITE);
+
+        setContentView(root);
+
+        /*
+         * Create WebView.
+         */
+        webView = new WebView(this);
+
+        WebSettings settings = webView.getSettings();
+
+        settings.setJavaScriptEnabled(true);
+        settings.setDomStorageEnabled(true);
+        settings.setDatabaseEnabled(true);
+        settings.setLoadsImagesAutomatically(true);
+
+        settings.setAllowFileAccess(false);
+        settings.setAllowContentAccess(false);
+
+        settings.setBuiltInZoomControls(false);
+        settings.setDisplayZoomControls(false);
+
+        /*
+         * Keep website navigation inside the WebView.
+         */
+        webView.setWebViewClient(new WebViewClient() {
+
+            @Override
+            public boolean shouldOverrideUrlLoading(
+                    WebView view,
+                    WebResourceRequest request) {
+
+                return false;
+            }
+
+            @Override
+            public boolean shouldOverrideUrlLoading(
+                    WebView view,
+                    String url) {
+
+                return false;
+            }
+        });
+
+        /*
+         * ----------------------------------------------------
+         * FIXED 9:16 WEBVIEW
+         * ----------------------------------------------------
+         *
+         * The WebView is exactly 9:16.
+         * It is centered on the screen.
+         *
+         * Any unused space around it is WHITE.
+         */
+
+        int screenWidth =
+                getResources().getDisplayMetrics().widthPixels;
+
+        int screenHeight =
+                getResources().getDisplayMetrics().heightPixels;
+
+        int webViewWidth;
+        int webViewHeight;
+
+        if (screenWidth * 16 <= screenHeight * 9) {
+
+            webViewWidth = screenWidth;
+            webViewHeight = (screenWidth * 16) / 9;
+
+        } else {
+
+            webViewHeight = screenHeight;
+            webViewWidth = (screenHeight * 9) / 16;
+        }
+
+        FrameLayout.LayoutParams params =
+                new FrameLayout.LayoutParams(
+                        webViewWidth,
+                        webViewHeight
+                );
+
+        params.gravity = Gravity.CENTER;
+
+        root.addView(webView, params);
+
+        /*
+         * Load requested URL.
+         */
+        webView.loadUrl("$URL");
+    }
+
+    /*
+     * Android back button.
+     */
+    @Override
+    public void onBackPressed() {
+
+        if (webView != null && webView.canGoBack()) {
+
+            webView.goBack();
+
+        } else {
+
+            super.onBackPressed();
+        }
+    }
+}
+JAVA
+
+echo "[✓] MainActivity.java created."
+
+# ------------------------------------------------------------
+# Compile Java
+# ------------------------------------------------------------
+
+echo "[*] Compiling Java with ECJ..."
+
+ecj \
+    -proc:none \
+    -classpath "$ANDROID_JAR" \
+    -d "$PROJECT/build/classes" \
+    "$PROJECT/src/com/alphaapk/$JAVA_NAME/MainActivity.java"
+
+echo "[✓] Java compilation successful."
+
+# ------------------------------------------------------------
+# Convert classes to DEX
+# ------------------------------------------------------------
+
+echo "[*] Converting classes to DEX..."
+
+dx \
+    --dex \
+    --output="$PROJECT/build/classes.dex" \
+    "$PROJECT/build/classes"
+
+echo "[✓] DEX generated."
+
+# ------------------------------------------------------------
+# Package resources
+# ------------------------------------------------------------
+
+echo "[*] Packaging Android resources..."
+
+aapt package \
+    -f \
+    -M "$PROJECT/AndroidManifest.xml" \
+    -S "$PROJECT/res" \
+    -I "$FRAMEWORK_RES" \
+    -F "$PROJECT/build/unsigned.apk"
+
+echo "[✓] Resources packaged."
+
+# ------------------------------------------------------------
+# Add classes.dex
+# ------------------------------------------------------------
+
+echo "[*] Adding classes.dex..."
+
+cd "$PROJECT/build"
+
+zip -q unsigned.apk classes.dex
+
+cd "$TOOL_DIR"
+
+echo "[✓] DEX added."
+
+# ------------------------------------------------------------
+# Create signing certificate
+# ------------------------------------------------------------
+
+if [ ! -f "$KEYSTORE" ]; then
+
+    echo "[*] Creating Alpha APK signing key..."
+
+    openssl genrsa \
+        -out "$SIGN_KEY" \
+        2048 \
+        >/dev/null 2>&1
+
+    openssl req \
+        -new \
+        -x509 \
+        -key "$SIGN_KEY" \
+        -out "$SIGN_CERT" \
+        -days 10000 \
+        -subj "/C=NP/O=Alpha APK/OU=Alpha/CN=Alpha APK" \
+        >/dev/null 2>&1
+
+    openssl pkcs12 \
+        -export \
+        -inkey "$SIGN_KEY" \
+        -in "$SIGN_CERT" \
+        -out "$KEYSTORE" \
+        -name alphaapk \
+        -passout pass:android \
+        >/dev/null 2>&1
+
+    echo "[✓] Signing key created."
+
+fi
+
+# ------------------------------------------------------------
+# Final APK
+# ------------------------------------------------------------
+
+FINAL="$OUTPUT/${JAVA_NAME}.apk"
+
+rm -f "$FINAL"
+
+# ------------------------------------------------------------
+# Sign APK
+# ------------------------------------------------------------
+
+echo "[*] Signing APK..."
+
+JAVA_HOME="$PREFIX/lib/jvm/java-17-openjdk" \
+PATH="$PREFIX/lib/jvm/java-17-openjdk/bin:$PATH" \
+apksigner sign \
+    --ks "$KEYSTORE" \
+    --ks-type PKCS12 \
+    --ks-pass pass:android \
+    --ks-key-alias alphaapk \
+    --v1-signing-enabled true \
+    --v2-signing-enabled true \
+    --out "$FINAL" \
+    "$PROJECT/build/unsigned.apk"
+
+echo "[✓] APK signed."
+
+# ------------------------------------------------------------
+# Verify APK
+# ------------------------------------------------------------
+
+echo "[*] Verifying APK..."
+
+JAVA_HOME="$PREFIX/lib/jvm/java-17-openjdk" \
+PATH="$PREFIX/lib/jvm/java-17-openjdk/bin:$PATH" \
+apksigner verify \
+    --verbose \
+    "$FINAL"
+
+echo "[✓] APK verification successful."
+
+# ------------------------------------------------------------
+# Final information
+# ------------------------------------------------------------
+
+echo
+echo "╔══════════════════════════════════════╗"
+echo "║          BUILD SUCCESSFUL            ║"
+echo "╚══════════════════════════════════════╝"
+echo
+echo "App name : $APP_NAME"
+echo "Package  : $PACKAGE"
+echo "Java name: $JAVA_NAME"
+echo "URL      : $URL"
+echo
+echo "APK:"
+echo "$FINAL"
+echo
+echo "Size:"
+du -h "$FINAL" | awk '{print $1}'
+echo
+echo "Copy to Android Downloads:"
+echo
+echo "cp \"$FINAL\" ~/storage/downloads/"
+echo

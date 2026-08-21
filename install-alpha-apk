@@ -1,0 +1,62 @@
+#!/data/data/com.termux/files/usr/bin/bash
+
+set -e
+
+echo "======================================"
+echo "        ALPHA APK INSTALLER"
+echo "======================================"
+echo
+
+pkg update -y
+pkg upgrade -y
+
+echo
+echo "[*] Installing build dependencies..."
+
+pkg install -y \
+    openjdk-21 \
+    aapt \
+    aapt2 \
+    apksigner \
+    zip \
+    unzip \
+    coreutils \
+    sed \
+    grep
+
+echo
+echo "[*] Checking required commands..."
+
+for cmd in javac aapt apksigner keytool zip; do
+    if ! command -v "$cmd" >/dev/null 2>&1; then
+        echo "[!] Missing: $cmd"
+        exit 1
+    fi
+done
+
+if ! command -v d8 >/dev/null 2>&1; then
+    echo
+    echo "[!] d8 is not currently available in your Termux PATH."
+    echo
+    echo "Alpha APK needs D8 to convert Java bytecode into Android DEX."
+    echo
+    echo "If your Termux repository provides android build-tools containing"
+    echo "D8, install that package and run this installer again."
+    echo
+    exit 1
+fi
+
+echo
+echo "[✓] All required tools are available."
+echo
+
+chmod +x "$(dirname "$0")/alpha-apk"
+
+mkdir -p "$(dirname "$0")/output"
+
+echo "[✓] Alpha APK is ready."
+echo
+echo "Run:"
+echo
+echo "    ./alpha-apk"
+echo
